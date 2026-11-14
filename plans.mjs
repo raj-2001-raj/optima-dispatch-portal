@@ -1,6 +1,6 @@
-import { buildScenario } from './engine/core/scenario.mjs?v=224b5f54105168e9';
-import { simulatePlan } from './engine/core/simulator.mjs?v=224b5f54105168e9';
-import { extractPlan } from './engine/core/plan.mjs?v=224b5f54105168e9';
+import { buildScenario } from './engine/core/scenario.mjs?v=293d5e31c4ab94c6';
+import { simulatePlan } from './engine/core/simulator.mjs?v=293d5e31c4ab94c6';
+import { extractPlan } from './engine/core/plan.mjs?v=293d5e31c4ab94c6';
 
 export const PROPOSALS_STORAGE_ID = 'optima.proposed-plans.v1';
 export function validateImportedPlan(value, scenarios, selectedId) {

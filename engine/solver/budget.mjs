@@ -24,9 +24,9 @@
  * Hard rules kept by every move: the same orders stay assigned, nobody is late, capacity,
  * truck type, pickup before delivery, and no idle daily-rest event the server has not confirmed.
  */
-import { rng32 } from '../core/rng.mjs?v=224b5f54105168e9';
-import { Evaluator, Route } from './route.mjs?v=224b5f54105168e9';
-import { DEFAULT_RULES } from '../core/rules.mjs?v=224b5f54105168e9';
+import { rng32 } from '../core/rng.mjs?v=293d5e31c4ab94c6';
+import { Evaluator, Route } from './route.mjs?v=293d5e31c4ab94c6';
+import { DEFAULT_RULES } from '../core/rules.mjs?v=293d5e31c4ab94c6';
 
 const EPS = 1e-12;
 

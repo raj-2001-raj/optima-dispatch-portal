@@ -11,7 +11,7 @@
  *
  * Every move is evaluated with the real objective and undone unless it helps.
  */
-import { Insertion } from './insertion.mjs?v=224b5f54105168e9';
+import { Insertion } from './insertion.mjs?v=293d5e31c4ab94c6';
 
 const EPS = 1e-7;
 
