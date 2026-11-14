@@ -1,7 +1,7 @@
-import { buildScenario } from './engine/core/scenario.mjs?v=0b59465374724ba7';
-import { simulatePlan } from './engine/core/simulator.mjs?v=0b59465374724ba7';
-import { validateImportedPlan, restoreProposals, persistProposals } from './plans.mjs?v=0b59465374724ba7';
-import { routeModel, truckAt, deliveredAt, clockLabel } from './model.mjs?v=0b59465374724ba7';
+import { buildScenario } from './engine/core/scenario.mjs?v=224b5f54105168e9';
+import { simulatePlan } from './engine/core/simulator.mjs?v=224b5f54105168e9';
+import { validateImportedPlan, restoreProposals, persistProposals } from './plans.mjs?v=224b5f54105168e9';
+import { routeModel, truckAt, deliveredAt, clockLabel } from './model.mjs?v=224b5f54105168e9';
 
 const $ = id => document.getElementById(id);
 const esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -41,7 +41,7 @@ function render() {
   routes = routeModel(item.raw, sim);
   if (selectedTruck !== 'all' && !routes.some(r => r.id === selectedTruck)) { selectedTruck = 'all'; following = false; }
   maxMinute = Math.max(1, ...routes.map(t => t.finish_min));
-  $('order-set').value = item.id;
+  $('order-set').value = item.id; $('lab-scenario').value = item.id;
   $('network-size').textContent = `${item.raw.orders.length} orders · ${item.raw.trucks.length} trucks · ${item.raw.cities.length} cities`;
   $('plan-select').value = mode; $('plan-select').querySelector('[value="live"]').disabled = !results.has(item.id);
   const m = sim.metrics, attention = item.raw.orders.filter(o => sim.outcomes.get(o.id)?.status !== 'on_time').length;
@@ -264,6 +264,24 @@ function animate(now) {
   if (playing && sim) { minute = Math.min(maxMinute, minute + Math.min(.1, (now - previousFrame) / 1000) * Number($('speed').value)); if (minute >= maxMinute) playing = false; renderReplay(); }
   previousFrame = now; requestAnimationFrame(animate);
 }
+function drawChart(points) {
+  if (!points.length) return;
+  const width = 650, height = 190, low = Math.max(0, Math.min(...points.map(p => p.score)) - .4), high = Math.min(1000, Math.max(low + .5, ...points.map(p => p.score)) + .1);
+  const maxTime = Math.max(1000, points.at(-1).elapsedMs), x = p => 47 + p.elapsedMs / maxTime * (width - 62), y = v => height - 28 - (v - low) / (high - low) * (height - 46);
+  const line = points.map((p, i) => `${i ? 'L' : 'M'}${x(p)},${y(p.score)}`).join('');
+  $('convergence').innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Actual candidate score over elapsed search time"><defs><linearGradient id="chart-fill" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#c8ef86" stop-opacity=".2"/><stop offset="1" stop-color="#c8ef86" stop-opacity="0"/></linearGradient></defs>${[0, .5, 1].map(t => { const v = low + (high - low) * t; return `<line x1="47" x2="635" y1="${y(v)}" y2="${y(v)}" stroke="#2e4433" stroke-dasharray="3 5"/><text x="0" y="${y(v) + 3}" fill="#77906c" font-size="9" font-family="monospace">${v.toFixed(1)}</text>`; }).join('')}<path d="${line}L${x(points.at(-1))},${height - 28}L${x(points[0])},${height - 28}Z" fill="url(#chart-fill)"/><path d="${line}" fill="none" stroke="#c9ee8d" stroke-width="2"/><circle cx="${x(points.at(-1))}" cy="${y(points.at(-1).score)}" r="3" fill="#d4f779"/><text x="47" y="185" fill="#77906c" font-size="9" font-family="monospace">0 s</text><text x="635" text-anchor="end" y="185" fill="#77906c" font-size="9" font-family="monospace">${(maxTime / 1000).toFixed(1)} s</text></svg>`;
+}
+function updateSeedPreview() {
+  const start = Number($('start-seed').value), count = Number($('seed-count').value);
+  $('seed-preview').textContent = Number.isSafeInteger(start) && start > 0 ? `Seeds: ${Array.from({ length: count }, (_, i) => start + i).join(', ')}` : 'Enter a positive whole-number seed.';
+}
+function clearExperiment() {
+  $('lab-status').textContent = 'Ready to run'; $('live-score').textContent = '—'; $('live-count').textContent = '—'; $('live-iterations').textContent = '0'; $('lab-elapsed').textContent = '0.0 s';
+  $('inspect-live').hidden = true;
+  $('seed-rows').innerHTML = '<tr><td colspan="5">No seeds completed yet.</td></tr>';
+  $('convergence').innerHTML = '<div class="chart-empty">Choose a scenario and run the optimizer.<small>Scores and progress come from the real search.</small></div>';
+  $('lab-note').textContent = 'Runs locally without challenge API calls. Search time is per seed; construction and checks add time. The best candidate can carry forward between seeds.';
+}
 function setBusy(busy) {
   $('lab-form').querySelectorAll('select,input,button').forEach(el => el.disabled = busy && el.id !== 'cancel');
   for (const id of ['order-set', 'plan-select', 'import-open', 'improve-plan', 'close-planner']) $(id).disabled = busy;
@@ -272,15 +290,18 @@ function setBusy(busy) {
 }
 function runExperiment(event) {
   event.preventDefault(); if (worker) return;
-  const item = current(), [seconds, count] = ({ quick: [2, 1], standard: [5, 3], thorough: [10, 3] })[$('effort').value];
+  const item = current(), seconds = Number($('budget').value), count = Number($('seed-count').value), start = Number($('start-seed').value);
+  if (!Number.isSafeInteger(start) || start < 1 || start > 2147483640 || ![1, 3, 5].includes(count) || ![2, 5, 10, 30].includes(seconds)) { $('lab-status').textContent = 'Choose a valid seed and search time'; return; }
   const originalPlan = structuredClone(activePlan());
-  job = { item, start: performance.now(), originalPlan };
+  job = { item, start: performance.now(), originalPlan, points: [], completedSeeds: [] };
+  clearExperiment();
   $('inspect-live').hidden = true; $('live-count').textContent = ''; $('lab-elapsed').textContent = '0.0 s';
   $('lab-status').textContent = 'Preparing routes';
   $('lab-note').textContent = 'Checking capacity, truck compatibility, and delivery windows…';
-  const options = { seconds, seeds: Array.from({ length: count }, (_, i) => i + 1), strategy: 'portfolio',
-    fulfillmentFirst: true, warmPlan: $('fresh-plan').checked ? undefined : originalPlan };
-  try { worker = new Worker(new URL('./worker.mjs?v=0b59465374724ba7', import.meta.url), { type: 'module' }); }
+  const options = { seconds, seeds: Array.from({ length: count }, (_, i) => start + i), strategy: $('strategy').value,
+    fulfillmentFirst: $('fulfillment-first').checked, warmPlan: $('start-plan').value === 'fresh' ? undefined : $('start-plan').value === 'verified' ? item.plan : originalPlan };
+  $('lab-note').textContent = `Seeds ${options.seeds.join(', ')} · ${seconds} seconds per seed · ${options.strategy}. Construction and validation add time.`;
+  try { worker = new Worker(new URL('./worker.mjs?v=224b5f54105168e9', import.meta.url), { type: 'module' }); }
   catch { $('lab-status').textContent = 'Planning could not start'; $('lab-note').textContent = 'This browser could not start the planning worker. Reload the page and try again.'; return; }
   setBusy(true);
   elapsedTimer = setInterval(() => $('lab-elapsed').textContent = `${((performance.now() - job.start) / 1000).toFixed(1)} s`, 100);
@@ -290,8 +311,13 @@ function runExperiment(event) {
   worker.onmessage = ({ data: message }) => {
     if (worker !== runningWorker) return;
     if (message.type === 'progress') {
-      $('lab-status').textContent = 'Improving routes';
-      $('live-count').textContent = `${message.progress.fulfilled} / ${item.raw.orders.length} orders scheduled`;
+      const p = message.progress;
+      $('lab-status').textContent = `${item.name} · seed ${p.seed} (${p.seedIndex + 1} / ${count})`;
+      $('live-score').textContent = num(p.score, 2); $('live-count').textContent = `${p.fulfilled}/${item.raw.orders.length}`; $('live-iterations').textContent = num(p.iterations);
+      job.points.push(p); if (job.points.length > 600) job.points.splice(1, 1); drawChart(job.points);
+    } else if (message.type === 'seed') {
+      job.completedSeeds.push(message.run);
+      $('seed-rows').innerHTML = job.completedSeeds.map(r => `<tr><td>${r.seed}</td><td>${num(r.score, 2)}</td><td>${r.fulfilled} / ${item.raw.orders.length}</td><td>${num(r.iterations)}</td><td>${num(r.elapsedMs / 1000, 1)} s</td></tr>`).join('');
     } else if (message.type === 'result') {
       try {
         const result = message.result, checked = simulatePlan(buildScenario(item.raw), result.plan);
@@ -300,7 +326,7 @@ function runExperiment(event) {
         playing = false; minute = 0; mode = 'live';
         render();
         $('lab-status').textContent = 'Proposed plan ready';
-        $('live-count').textContent = `${checked.metrics.orders_fulfilled} / ${item.raw.orders.length} orders scheduled`;
+        $('live-count').textContent = `${checked.metrics.orders_fulfilled}/${item.raw.orders.length}`; $('live-score').textContent = num(checked.score, 2);
         $('lab-note').textContent = `${checked.metrics.orders_late} expected late · €${num(checked.metrics.total_cost)} estimated cost. Review routes before exporting.`;
         $('inspect-live').hidden = false;
         feedback(`Proposed plan ready. ${checked.metrics.orders_fulfilled} of ${item.raw.orders.length} orders scheduled. ${saved ? 'Saved in this browser.' : 'Browser storage is unavailable; export to keep this plan.'}`);
@@ -359,7 +385,9 @@ function wireAtlas() {
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('map-expanded')) expand(false); });
 }
 function wire() {
-  $('order-set').onchange = e => { $('lab-status').textContent = 'Ready to plan'; $('live-count').textContent = ''; $('inspect-live').hidden = true; $('lab-note').textContent = 'We refine the plan you are viewing. Review proposed routes before exporting.'; $('order-search').value = ''; $('order-filter').value = 'all'; setScenario(data.scenarios.findIndex(s => s.id === e.target.value)); };
+  $('order-set').onchange = e => { clearExperiment(); $('order-search').value = ''; $('order-filter').value = 'all'; setScenario(data.scenarios.findIndex(s => s.id === e.target.value)); };
+  $('lab-scenario').onchange = e => { $('order-set').value = e.target.value; $('order-set').dispatchEvent(new Event('change')); };
+  $('seed-count').onchange = $('start-seed').oninput = updateSeedPreview;
   $('plan-select').onchange = e => setScenario(selected, e.target.value);
   for (const id of ['fleet-list', 'map', 'order-rows']) $(id).addEventListener('click', e => { const b = e.target.closest('[data-truck]'); if (b && performance.now() > draggedUntil) selectTruck(b.dataset.truck); });
   $('map').addEventListener('keydown', e => { if (['Enter', ' '].includes(e.key)) { const b = e.target.closest('[data-truck]'); if (b) { e.preventDefault(); selectTruck(b.dataset.truck); } } });
@@ -374,7 +402,7 @@ function wire() {
   $('review-orders').onclick = () => { $('order-filter').value = current().raw.orders.some(o => sim.outcomes.get(o.id)?.status !== 'on_time') ? 'attention' : 'all'; $('order-search').value = ''; renderOrders(); $('orders').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
   $('export-plan').onclick = () => download(activePlan(), `${current().id}.${mode === 'live' ? 'proposed' : 'saved'}.plan.json`);
   $('evidence-rows').onclick = e => { const b = e.target.closest('[data-response]'); if (b) { const item = data.scenarios[Number(b.dataset.response)]; download(item.official.response, `${item.id}.server-score.json`); } };
-  const showPlanner = visible => { $('planner-panel').hidden = !visible; $('improve-plan').setAttribute('aria-expanded', String(visible)); if (visible) $('effort').focus({ preventScroll: true }); };
+  const showPlanner = visible => { $('planner-panel').hidden = !visible; $('improve-plan').setAttribute('aria-expanded', String(visible)); if (visible) $('lab-scenario').focus({ preventScroll: true }); };
   $('improve-plan').onclick = () => showPlanner($('planner-panel').hidden);
   $('close-planner').onclick = () => showPlanner(false);
   $('lab-form').onsubmit = runExperiment;
@@ -402,10 +430,10 @@ function wire() {
 }
 
 try {
-  const loaded = await Promise.all([fetch('./data.json?v=0b59465374724ba7'), fetch('./assets/europe.json?v=0b59465374724ba7')]);
+  const loaded = await Promise.all([fetch('./data.json?v=224b5f54105168e9'), fetch('./assets/europe.json?v=224b5f54105168e9')]);
   if (loaded.some(r => !r.ok)) throw new Error('Could not load the bundled scenarios.');
   [data, geo] = await Promise.all(loaded.map(r => r.json()));
-  for (const id of ['order-set', 'import-scenario']) $(id).innerHTML = data.scenarios.map(s => `<option value="${s.id}">${s.name} · ${s.raw.orders.length} orders</option>`).join('');
+  for (const id of ['order-set', 'import-scenario', 'lab-scenario']) $(id).innerHTML = data.scenarios.map(s => `<option value="${s.id}">${s.name} · ${s.raw.orders.length} orders</option>`).join('');
   try { for (const [id, result] of restoreProposals(localStorage, data.scenarios)) results.set(id, result); } catch {}
   if (results.has(current().id)) mode = 'live';
   wire(); render(); renderEvidence(); $('loading').hidden = true; requestAnimationFrame(animate);

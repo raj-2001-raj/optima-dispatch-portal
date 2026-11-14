@@ -1,5 +1,5 @@
-import { DEFAULT_RULES as R } from '../core/rules.mjs?v=0b59465374724ba7';
-import { clockReachable, directReachable } from './clock-bound.mjs?v=0b59465374724ba7';
+import { DEFAULT_RULES as R } from '../core/rules.mjs?v=224b5f54105168e9';
+import { clockReachable, directReachable } from './clock-bound.mjs?v=224b5f54105168e9';
 
 function shortestPaths(source, n) {
   const d = Float64Array.from(source);

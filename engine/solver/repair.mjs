@@ -15,7 +15,7 @@
  * An order is only inserted when that raises the objective. Otherwise it stays unassigned -
  * the scoring formula makes that the better plan (no penalty, just the lost fulfilment).
  */
-import { Insertion } from './insertion.mjs?v=0b59465374724ba7';
+import { Insertion } from './insertion.mjs?v=224b5f54105168e9';
 
 const EPS = 1e-9;
 
