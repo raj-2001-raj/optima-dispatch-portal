@@ -1,6 +1,6 @@
 import { buildScenario } from './engine/core/scenario.mjs';
 import { simulatePlan } from './engine/core/simulator.mjs';
-import { extractPlan } from './engine/core/plan.mjs';
+import { validateImportedPlan, restoreProposals, persistProposals } from './plans.mjs';
 import { routeModel, truckAt, deliveredAt, clockLabel } from './model.mjs';
 
 const $ = id => document.getElementById(id);
@@ -11,7 +11,7 @@ const pct = n => num(n * 100, 1) + '%';
 let data, geo, selected = 0, mode = 'verified', selectedTruck = 'all', routes = [], sim, scn, cityById;
 let playing = false, minute = 0, maxMinute = 1, projection, zoom = 1, previousFrame = 0;
 let pan = [0, 0], following = false, showRoutes = true, showLabels = true, draggedUntil = 0;
-let worker, job, elapsedTimer, toastTimer, tourIndex = 0;
+let worker, job, elapsedTimer, toastTimer;
 const results = new Map(), cache = new Map();
 function current() { return data.scenarios[selected]; }
 function notify(message) { $('toast').textContent = message; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 5500); }
@@ -19,10 +19,17 @@ function download(value, filename) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }));
   const a = document.createElement('a'); a.href = url; a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-function activePlan() { return mode === 'sample' ? current().samplePlan : mode === 'live' ? results.get(current().id).plan : current().plan; }
-function setScenario(index, nextMode = 'verified') {
-  selected = index; mode = nextMode; selectedTruck = 'all'; playing = false; minute = 0; zoom = 1; pan = [0, 0]; following = false;
-  if (!worker) $('lab-scenario').value = current().id;
+function activePlan() { return mode === 'live' ? results.get(current().id).plan : current().plan; }
+function feedback(message, kind = 'success') { $('plan-feedback').textContent = message; $('plan-feedback').dataset.kind = kind; $('plan-feedback').hidden = false; }
+function saveProposal(item, result) {
+  results.set(item.id, result);
+  let saved = false; try { saved = persistProposals(localStorage, data.scenarios, results); } catch {}
+  return saved;
+}
+function reviewRoutes() { document.querySelector('.map-card').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); $('map').focus({ preventScroll: true }); }
+function setScenario(index, nextMode) {
+  selected = index; mode = nextMode ?? (results.has(current().id) ? 'live' : 'verified'); selectedTruck = 'all'; playing = false; minute = 0; zoom = 1; pan = [0, 0]; following = false;
+  $('plan-feedback').hidden = true;
   render();
 }
 function render() {
@@ -31,22 +38,29 @@ function render() {
   const plan = activePlan(), key = item.id + '/' + mode;
   if (mode === 'live') sim = simulatePlan(scn, plan);
   else { if (!cache.has(key)) cache.set(key, simulatePlan(scn, plan)); sim = cache.get(key); }
-  routes = routeModel(item.raw, sim); maxMinute = Math.max(1, ...routes.map(t => t.finish_min));
-  $('scenarios').innerHTML = data.scenarios.map((s, i) => `<button data-scenario="${i}" aria-pressed="${i === selected}">${s.name}<span>${s.raw.orders.length} orders</span></button>`).join('');
-  $('network-size').textContent = `${item.raw.cities.length} cities / ${item.raw.trucks.length} trucks`;
-  $('plan-modes').querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.mode === mode)); b.disabled = b.dataset.mode === 'live' && !results.has(item.id); });
-  const m = sim.metrics, verified = mode === 'verified';
-  const badge = `<span class="verified-badge">${verified ? '✓ SERVER VERIFIED' : 'LOCAL SIMULATION'}</span>`;
+  routes = routeModel(item.raw, sim);
+  if (selectedTruck !== 'all' && !routes.some(r => r.id === selectedTruck)) { selectedTruck = 'all'; following = false; }
+  maxMinute = Math.max(1, ...routes.map(t => t.finish_min));
+  $('order-set').value = item.id;
+  $('network-size').textContent = `${item.raw.orders.length} orders · ${item.raw.trucks.length} trucks · ${item.raw.cities.length} cities`;
+  $('plan-select').value = mode; $('plan-select').querySelector('[value="live"]').disabled = !results.has(item.id);
+  const m = sim.metrics, attention = item.raw.orders.filter(o => sim.outcomes.get(o.id)?.status !== 'on_time').length;
   const stats = [
-    ['Challenge score', `${num(sim.score, 2)} <small>/ 1,000</small>`, verified ? 'Official challenge API response' : mode === 'sample' ? 'Organizers’ example · simulated locally' : 'New plan · not submitted to server', badge],
-    ['Orders fulfilled', `${m.orders_fulfilled}<small> / ${m.orders_total}</small>`, `${m.orders_late} late · ${m.orders_total - m.orders_fulfilled} unfulfilled`, ''],
-    ['Kilometres carrying cargo', `${num(m.total_km ? 100 * m.loaded_km / m.total_km : 0, 1)}<small>%</small>`, `${num(m.empty_km)} empty / ${num(m.total_km)} total km`, ''],
-    ['Transport cost', `€${num(m.total_cost)}<small class="unit"></small>`, `${num(m.total_co2)} kg CO₂ · ${sim.validation.violations.length} violations`, '']
+    ['Orders scheduled', `${m.orders_fulfilled}<small> / ${m.orders_total}</small>`, `${m.orders_late} expected late`],
+    ['Orders to resolve', `${attention}`, attention ? 'Review scheduling exceptions below' : 'All orders scheduled on time'],
+    ['Estimated cost', `€${num(m.total_cost)}`, 'Transport cost for the full plan'],
+    ['Empty distance', `${num(m.empty_km)}<small> km</small>`, `${num(m.total_km ? m.empty_km / m.total_km * 100 : 0, 1)}% of total distance`],
+    ['Assigned trucks', `${routes.length}<small> / ${item.raw.trucks.length}</small>`, `${pct(m.truck_utilization)} average utilization`],
+    ['Estimated CO₂', `${num(m.total_co2)}<small> kg</small>`, `${num(m.total_km)} km planned`],
   ];
-  $('scoreboard').innerHTML = stats.map(([label, value, note, tag]) => `<div class="metric"><div class="metric-label">${label} ${tag}</div><div class="metric-value">${value}</div><div class="metric-note ${label === 'Orders fulfilled' && !m.orders_late ? 'positive' : ''}">${esc(note)}</div></div>`).join('');
-  $('map-title').textContent = `${item.name} / ${item.raw.cities.length} cities. One connected plan.`;
-  $('map-caption').textContent = verified ? 'Server-verified plan · schedule replay' : mode === 'sample' ? 'Sample baseline · schedule replay' : 'Local result · schedule replay';
-  $('import-plan').closest('.import-panel').querySelector('p').textContent = `Import a plan for ${item.name} (${item.id}). It will be validated and scored locally.`;
+  $('scoreboard').innerHTML = stats.map(([label, value, note]) => `<div class="metric"><div class="metric-label">${label}</div><div class="metric-value">${value}</div><div class="metric-note">${esc(note)}</div></div>`).join('');
+  $('attention-banner').classList.toggle('has-issues', attention > 0);
+  $('attention-title').textContent = attention ? `${attention} orders need attention` : 'All orders are scheduled on time';
+  $('attention-copy').textContent = attention ? 'Review unassigned orders and delivery windows before exporting the plan.' : 'Review the routes and estimated arrival times before exporting.';
+  $('review-orders').textContent = attention ? 'Review exceptions ↓' : 'View orders ↓';
+  $('map-title').textContent = `${item.name} · ${routes.length} assigned trucks`;
+  $('map-caption').textContent = 'Schedule preview · not live GPS';
+  $('plan-origin').textContent = mode === 'live' ? (results.get(item.id).origin ?? 'Proposed plan') : 'Saved plan';
   renderMap(); renderFleet(); renderInspector(); renderScores(); renderOrders(); renderReplay();
 }
 function pointAt(leg, t) {
@@ -166,38 +180,20 @@ function renderInspector() {
   }).join('');
 }
 function renderScores() {
-  const item = current(), b = sim.breakdown;
-  const parts = [['Fulfillment', b.fulfillment, 500], ['Cost efficiency', b.cost_efficiency, 200], ['Loaded distance', b.loaded_ratio, 150], ['CO₂ efficiency', b.co2_efficiency, 150]];
-  $('score-breakdown').innerHTML = parts.map(([label, value, max]) => `<div class="score-row"><div><span>${label}</span><b>${num(value * max / 100, 1)} / ${max}</b></div><div class="score-track"><i style="width:${Math.max(0, Math.min(100, value))}%"></i></div></div>`).join('') + (b.penalty ? `<p class="fine">Violation penalty: −${b.penalty} points.</p>` : '');
-  const baseline = cache.get(item.id + '/sample') ?? simulatePlan(scn, item.samplePlan); cache.set(item.id + '/sample', baseline);
-  const our = sim;
-  const comparison = [['Score', num(baseline.score, 2), num(our.score, 2)], ['Delivered', baseline.metrics.orders_fulfilled, our.metrics.orders_fulfilled], ['Distance', num(baseline.metrics.total_km) + ' km', num(our.metrics.total_km) + ' km'], ['Cost', '€' + num(baseline.metrics.total_cost), '€' + num(our.metrics.total_cost)], ['CO₂', num(baseline.metrics.total_co2) + ' kg', num(our.metrics.total_co2) + ' kg']];
-  $('comparison').innerHTML = `<div class="comparison-row comparison-head"><span>METRIC</span><span>SAMPLE</span><span>${mode === 'sample' ? 'SAMPLE' : mode === 'live' ? 'LIVE PLAN' : 'OUR PLAN'}</span></div>` + comparison.map(([label, base, next]) => `<div class="comparison-row"><span>${label}</span><span>${base}</span><strong>${next}</strong></div>`).join('');
-  const f = item.feasibility;
-  if (item.id === 'scenario_small') {
-    $('constraint-title').textContent = 'Every order. Every point.';
-    $('constraint-copy').innerHTML = '<div class="constraint-number">1,000 <small>/ 1,000 verified</small></div><p>The submitted plan serves all 20 orders, with zero empty kilometres and zero violations. It reaches the challenge’s score ceiling.</p>';
-  } else if (item.id === 'scenario_middle') {
-    $('constraint-title').textContent = 'The first 284 kilometres.';
-    $('constraint-copy').innerHTML = `<div class="constraint-number">284 <small>unavoidable empty km</small></div><p>Timed refrigerated order O014 requires T02 to reposition empty. All 50 orders are served by our verified plan. The optimistic score upper bound is <b>${num(Math.ceil(f.scoreUpperBound * 1000) / 1000, 3)}</b>.</p>`;
-  } else if (item.id === 'scenario_big') {
-    $('constraint-title').textContent = 'Five orders. A real bottleneck.';
-    $('constraint-copy').innerHTML = `<div class="constraint-number">115 <small>/ 120 maximum fulfillment</small></div><p>Two groups compete for scarce trucks with conflicting windows. Our verified plan matches the 115-order bound. Score is bounded above by <b>${num(Math.ceil(f.scoreUpperBound * 1000) / 1000, 3)}</b>; exact score optimality is not proven.</p>`;
-  } else {
-    $('constraint-title').textContent = 'The hardest network. Still open.';
-    $('constraint-copy').innerHTML = '<div class="constraint-number">178 <small>/ 200 server verified</small></div><p>Our submitted plan leaves 22 orders unfulfilled, with no late deliveries or violations. Optimality is not established. Explore alternatives in the lab without spending API attempts.</p>';
-  }
+  const b = sim.breakdown;
+  $('technical-score').textContent = `${num(sim.score, 2)} / 1,000`;
+  $('score-breakdown').innerHTML = [['Fulfillment', b.fulfillment, 500], ['Cost efficiency', b.cost_efficiency, 200], ['Loaded distance', b.loaded_ratio, 150], ['CO₂ efficiency', b.co2_efficiency, 150]].map(([label, value, max]) => `<div class="score-row"><div><span>${label}</span><b>${num(value * max / 100, 1)} / ${max}</b></div><div class="score-track"><i style="width:${Math.max(0, Math.min(100, value))}%"></i></div></div>`).join('');
 }
 function renderOrders() {
   const item = current(), q = $('order-search').value.trim().toLowerCase(), filter = $('order-filter').value;
   const orders = item.raw.orders.filter(o => {
     const status = sim.outcomes.get(o.id)?.status ?? 'unassigned';
-    return (filter === 'all' || filter === status) && (!q || `${o.id} ${cityById.get(o.pickup_city).name} ${cityById.get(o.delivery_city).name}`.toLowerCase().includes(q));
+    return (filter === 'all' || filter === status || (filter === 'attention' && status !== 'on_time')) && (!q || `${o.id} ${cityById.get(o.pickup_city).name} ${cityById.get(o.delivery_city).name}`.toLowerCase().includes(q));
   });
   $('order-rows').innerHTML = orders.map(o => {
     const outcome = sim.outcomes.get(o.id), status = outcome?.status ?? 'unassigned';
     const conflicts = mode === 'verified' ? item.feasibility?.unassigned?.find(x => x.order === o.id)?.conflictsWithCurrentPlan : null;
-    return `<tr><td>${esc(o.id)}</td><td>${esc(cityById.get(o.pickup_city).name)} <span class="muted">→</span> ${esc(cityById.get(o.delivery_city).name)}</td><td>${num(o.weight_kg)} kg<small>${esc(o.required_truck_type ?? 'Any truck type')}</small></td><td>${outcome?.truck ? `<button class="order-truck" data-truck="${esc(outcome.truck)}">${esc(outcome.truck)} ↗</button>` : '—'}</td><td><span class="status-badge ${esc(status)}">${esc(({ on_time: 'On time', unassigned: 'Unassigned', late: 'Late', too_late: 'Too late' })[status] ?? status)}</span>${conflicts?.length ? `<small>Window conflict: ${esc([...new Set(conflicts.map(c => c.order))].join(', '))}</small>` : ''}</td></tr>`;
+    return `<tr><td>${esc(o.id)}</td><td>${esc(cityById.get(o.pickup_city).name)} <span class="muted">→</span> ${esc(cityById.get(o.delivery_city).name)}</td><td>${num(o.weight_kg)} kg<small>${esc(o.required_truck_type ?? 'Any truck type')}</small></td><td>${outcome?.truck ? `<button class="order-truck" data-truck="${esc(outcome.truck)}">${esc(outcome.truck)} ↗</button>` : '—'}</td><td><span class="status-badge ${esc(status)}">${esc(({ on_time: 'Scheduled on time', unassigned: 'Unassigned', late: 'Late arrival', too_late: 'Outside window' })[status] ?? status)}</span>${conflicts?.length ? `<small>Window conflict: ${esc([...new Set(conflicts.map(c => c.order))].join(', '))}</small>` : ''}</td></tr>`;
   }).join('') || '<tr><td colspan="5">No orders match this filter.</td></tr>';
   $('order-count').textContent = `${orders.length} of ${item.raw.orders.length} orders`;
 }
@@ -206,7 +202,7 @@ function renderReplay() {
   $('time').value = Math.round(minute / maxMinute * 1000);
   $('time').setAttribute('aria-valuetext', clockLabel(minute));
   $('replay-clock').textContent = clockLabel(minute);
-  $('replay-count').textContent = `${deliveredAt(routes, minute)} / ${sim.metrics.orders_fulfilled} deliveries complete`;
+  $('replay-count').textContent = `${deliveredAt(routes, minute)} / ${sim.metrics.orders_fulfilled} delivered in preview`;
   const states = { driving: 0, service: 0, rest: 0, complete: 0 };
   let focus;
   $('truck-markers').querySelectorAll('[data-truck]').forEach(el => {
@@ -268,59 +264,49 @@ function animate(now) {
   if (playing && sim) { minute = Math.min(maxMinute, minute + Math.min(.1, (now - previousFrame) / 1000) * Number($('speed').value)); if (minute >= maxMinute) playing = false; renderReplay(); }
   previousFrame = now; requestAnimationFrame(animate);
 }
-function drawChart(points) {
-  if (!points.length) return;
-  const width = 650, height = 190, low = Math.max(0, Math.min(...points.map(p => p.score)) - .4), high = Math.min(1000, Math.max(low + .5, ...points.map(p => p.score)) + .1);
-  const maxTime = Math.max(1000, points.at(-1).elapsedMs), x = p => 47 + p.elapsedMs / maxTime * (width - 62), y = v => height - 28 - (v - low) / (high - low) * (height - 46);
-  const line = points.map((p, i) => `${i ? 'L' : 'M'}${x(p)},${y(p.score)}`).join('');
-  $('convergence').innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Actual candidate score over elapsed search time"><defs><linearGradient id="chart-fill" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#c8ef86" stop-opacity=".2"/><stop offset="1" stop-color="#c8ef86" stop-opacity="0"/></linearGradient></defs>${[0, .5, 1].map(t => { const v = low + (high - low) * t; return `<line x1="47" x2="635" y1="${y(v)}" y2="${y(v)}" stroke="#2e4433" stroke-dasharray="3 5"/><text x="0" y="${y(v) + 3}" fill="#77906c" font-size="9" font-family="monospace">${v.toFixed(1)}</text>`; }).join('')}<path d="${line}L${x(points.at(-1))},${height - 28}L${x(points[0])},${height - 28}Z" fill="url(#chart-fill)"/><path d="${line}" fill="none" stroke="#c9ee8d" stroke-width="2"/><circle cx="${x(points.at(-1))}" cy="${y(points.at(-1).score)}" r="3" fill="#d4f779"/><text x="47" y="185" fill="#77906c" font-size="9" font-family="monospace">0 s</text><text x="635" text-anchor="end" y="185" fill="#77906c" font-size="9" font-family="monospace">${(maxTime / 1000).toFixed(1)} s</text></svg>`;
-}
 function setBusy(busy) {
-  $('lab-form').querySelectorAll('select,input,#run').forEach(el => el.disabled = busy);
+  $('lab-form').querySelectorAll('select,input,button').forEach(el => el.disabled = busy && el.id !== 'cancel');
+  for (const id of ['order-set', 'plan-select', 'import-open', 'improve-plan', 'close-planner']) $(id).disabled = busy;
   $('cancel').hidden = !busy;
   if (!busy) { clearInterval(elapsedTimer); worker?.terminate(); worker = undefined; }
 }
 function runExperiment(event) {
   event.preventDefault(); if (worker) return;
-  const item = data.scenarios.find(s => s.id === $('lab-scenario').value);
-  const count = Number($('seed-count').value), seconds = Number($('budget').value);
-  job = { item, points: [], start: performance.now(), seeds: count, seconds, completed: false };
-  $('inspect-live').hidden = true; $('live-score').textContent = '—'; $('live-count').textContent = '—'; $('live-iterations').textContent = '0';
-  $('lab-status').textContent = `CONSTRUCTING ${item.name.toUpperCase()} PLAN`;
-  $('lab-note').textContent = 'Reserving timed orders and constructing the first feasible routes…';
-  $('operator-bars').innerHTML = ''; $('convergence').innerHTML = '<div class="chart-empty">Building the first candidate…</div>';
-  const options = { seconds, seeds: Array.from({ length: count }, (_, i) => i + 1), strategy: $('strategy').value,
-    fulfillmentFirst: $('fulfillment-first').checked, warmPlan: $('warm-start').checked ? item.plan : undefined };
+  const item = current(), [seconds, count] = ({ quick: [2, 1], standard: [5, 3], thorough: [10, 3] })[$('effort').value];
+  const originalPlan = structuredClone(activePlan());
+  job = { item, start: performance.now(), originalPlan };
+  $('inspect-live').hidden = true; $('live-count').textContent = ''; $('lab-elapsed').textContent = '0.0 s';
+  $('lab-status').textContent = 'Preparing routes';
+  $('lab-note').textContent = 'Checking capacity, truck compatibility, and delivery windows…';
+  const options = { seconds, seeds: Array.from({ length: count }, (_, i) => i + 1), strategy: 'portfolio',
+    fulfillmentFirst: true, warmPlan: $('fresh-plan').checked ? undefined : originalPlan };
   try { worker = new Worker(new URL('./worker.mjs', import.meta.url), { type: 'module' }); }
-  catch (error) { notify('Could not start the optimizer: ' + error.message); return; }
+  catch { $('lab-status').textContent = 'Planning could not start'; $('lab-note').textContent = 'This browser could not start the planning worker. Reload the page and try again.'; return; }
   setBusy(true);
   elapsedTimer = setInterval(() => $('lab-elapsed').textContent = `${((performance.now() - job.start) / 1000).toFixed(1)} s`, 100);
-  worker.onerror = e => { setBusy(false); $('lab-status').textContent = 'EXPERIMENT FAILED'; notify('Optimizer error: ' + e.message); };
+  const failed = message => { setBusy(false); $('lab-status').textContent = 'Planning could not finish'; $('lab-note').textContent = message; feedback(message, 'error'); };
+  worker.onerror = () => failed('Planning stopped unexpectedly. Your current plan is still available. Please try again.');
+  const runningWorker = worker;
   worker.onmessage = ({ data: message }) => {
+    if (worker !== runningWorker) return;
     if (message.type === 'progress') {
-      const p = message.progress; job.points.push(p); if (job.points.length > 600) job.points.splice(1, 1);
-      $('lab-status').textContent = `SEARCHING ${item.name.toUpperCase()} · SEED ${p.seedIndex + 1} / ${count}`;
-      $('live-score').textContent = num(p.score, 2); $('live-count').textContent = `${p.fulfilled}/${item.raw.orders.length}`;
-      $('live-iterations').textContent = num(p.iterations);
-      $('lab-note').textContent = 'Adaptive removal + repair · candidate scores from the real search';
-      drawChart(job.points);
-      const ops = Object.entries(p.operators.destroy), max = Math.max(...ops.map(([, v]) => v));
-      $('operator-bars').innerHTML = ops.map(([name, weight]) => `<div title="${esc(name)} · adaptive weight ${weight}"><i style="width:${100 * weight / max}%"></i><small>${esc(name)}</small></div>`).join('');
-    } else if (message.type === 'seed') {
-      $('lab-note').textContent = `Seed ${message.run.seed} completed · ${num(message.run.score, 2)} points · ${message.run.fulfilled} delivered`;
+      $('lab-status').textContent = 'Improving routes';
+      $('live-count').textContent = `${message.progress.fulfilled} / ${item.raw.orders.length} orders scheduled`;
     } else if (message.type === 'result') {
       try {
         const result = message.result, checked = simulatePlan(buildScenario(item.raw), result.plan);
-        if (!checked.validation.is_valid || checked.score !== result.score) throw new Error('Result failed independent browser verification.');
-        results.set(item.id, result); job.completed = true;
-        $('lab-status').textContent = `${item.name.toUpperCase()} · VERIFIED LOCALLY`;
-        $('live-score').textContent = num(checked.score, 2); $('live-count').textContent = `${checked.metrics.orders_fulfilled}/${item.raw.orders.length}`;
-        $('lab-note').textContent = `${checked.validation.violations.length} violations · ${checked.metrics.orders_late} late · ${num(checked.metrics.empty_km)} empty km. Not submitted to the API.`;
+        if (!checked.validation.is_valid || checked.score !== result.score) throw new Error('The proposed plan did not pass its scheduling checks.');
+        const saved = saveProposal(item, { ...result, origin: 'Optimized plan' });
+        playing = false; minute = 0; mode = 'live';
+        render();
+        $('lab-status').textContent = 'Proposed plan ready';
+        $('live-count').textContent = `${checked.metrics.orders_fulfilled} / ${item.raw.orders.length} orders scheduled`;
+        $('lab-note').textContent = `${checked.metrics.orders_late} expected late · €${num(checked.metrics.total_cost)} estimated cost. Review routes before exporting.`;
         $('inspect-live').hidden = false;
-        if (item.id === current().id) document.querySelector('#plan-modes button[data-mode="live"]').disabled = false;
-      } catch (error) { $('lab-status').textContent = 'VERIFICATION FAILED'; notify(error.message); }
-      setBusy(false);
-    } else if (message.type === 'error') { setBusy(false); $('lab-status').textContent = 'EXPERIMENT FAILED'; notify(message.message); }
+        feedback(`Proposed plan ready. ${checked.metrics.orders_fulfilled} of ${item.raw.orders.length} orders scheduled. ${saved ? 'Saved in this browser.' : 'Browser storage is unavailable; export to keep this plan.'}`);
+        setBusy(false);
+      } catch (error) { failed(error.message); }
+    } else if (message.type === 'error') failed(message.message);
   };
   worker.postMessage({ raw: item.raw, options });
 }
@@ -330,23 +316,6 @@ function renderEvidence() {
     return `<tr><td>${s.name}<small>${esc(s.official.receivedAt)}</small></td><td>${num(r.score, 2)}<small>/ 1,000 · server confirmed</small></td><td>${r.metrics.orders_fulfilled} / ${r.metrics.orders_total}</td><td>${r.metrics.orders_late}</td><td>${r.validation.violations.length}</td><td><button data-response="${i}">Download JSON ↗</button></td></tr>`;
   }).join('');
 }
-const tour = [
-  { title: 'A perfect small dispatch.', copy: '20 orders, all delivered. Zero empty kilometres. The server confirmed 1,000 points. Press play to follow the actual truck schedules.', target: '.workspace', action: () => setScenario(0) },
-  { title: 'See what optimization changes.', copy: 'Switching to the organizers’ sample shows the same inputs with fewer orders served. The comparison keeps distance, cost, and CO₂ visible alongside points.', target: '.insight-grid', action: () => { mode = 'sample'; render(); } },
-  { title: 'Constraints are part of the story.', copy: 'On Big, 115 orders is the proven maximum under these inputs. The five omissions are explained by scarce trucks and conflicting windows, with zero rule violations.', target: '.constraint-panel', action: () => { setScenario(2); $('order-filter').value = 'unassigned'; renderOrders(); } },
-  { title: 'Run the algorithm, live.', copy: 'Choose a budget and press Run optimizer. This is our real ALNS engine in a browser worker. Watch the score, then inspect and export the resulting plan.', target: '#lab', action: () => { $('lab-scenario').value = 'scenario_middle'; } },
-  { title: 'Finish with the evidence.', copy: 'Every result here comes from your actual Swagger responses. New live runs are clearly separated from server-confirmed submissions. Download the JSON to inspect the evidence.', target: '#evidence', action: () => {} }
-];
-function showTour() {
-  document.querySelectorAll('.presentation-focus').forEach(el => el.classList.remove('presentation-focus'));
-  const step = tour[tourIndex]; step.action();
-  $('tour-step').textContent = `PRESENTATION / ${String(tourIndex + 1).padStart(2, '0')} OF ${tour.length}`;
-  $('tour-title').textContent = step.title; $('tour-copy').textContent = step.copy;
-  $('tour-prev').disabled = tourIndex === 0; $('tour-next').textContent = tourIndex === tour.length - 1 ? 'Finish ✓' : 'Next →';
-  const target = document.querySelector(step.target); target.classList.add('presentation-focus'); target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  if (!$('tour').open) $('tour').show(); document.body.classList.add('presenting');
-}
-function closeTour() { $('tour').close(); document.body.classList.remove('presenting'); document.querySelectorAll('.presentation-focus').forEach(el => el.classList.remove('presentation-focus')); $('present').focus({ preventScroll: true }); }
 function wireAtlas() {
   const svg = $('map');
   const mapPoint = e => new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
@@ -390,11 +359,11 @@ function wireAtlas() {
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('map-expanded')) expand(false); });
 }
 function wire() {
-  $('scenarios').addEventListener('click', e => { const b = e.target.closest('[data-scenario]'); if (b) setScenario(Number(b.dataset.scenario)); });
-  $('plan-modes').addEventListener('click', e => { const b = e.target.closest('[data-mode]'); if (b && !b.disabled) { setScenario(selected, b.dataset.mode); } });
+  $('order-set').onchange = e => { $('lab-status').textContent = 'Ready to plan'; $('live-count').textContent = ''; $('inspect-live').hidden = true; $('lab-note').textContent = 'We refine the plan you are viewing. Review proposed routes before exporting.'; $('order-search').value = ''; $('order-filter').value = 'all'; setScenario(data.scenarios.findIndex(s => s.id === e.target.value)); };
+  $('plan-select').onchange = e => setScenario(selected, e.target.value);
   for (const id of ['fleet-list', 'map', 'order-rows']) $(id).addEventListener('click', e => { const b = e.target.closest('[data-truck]'); if (b && performance.now() > draggedUntil) selectTruck(b.dataset.truck); });
   $('map').addEventListener('keydown', e => { if (['Enter', ' '].includes(e.key)) { const b = e.target.closest('[data-truck]'); if (b) { e.preventDefault(); selectTruck(b.dataset.truck); } } });
-  $('truck-select').addEventListener('change', e => selectTruck(e.target.value));
+  $('truck-select').onchange = e => selectTruck(e.target.value);
   $('clear-truck').onclick = $('close-inspector').onclick = () => selectTruck('all');
   $('zoom-in').onclick = () => setZoom(zoom * 1.25); $('zoom-out').onclick = () => setZoom(zoom / 1.25); $('zoom-reset').onclick = fitMap;
   $('play').onclick = () => { if (minute >= maxMinute) minute = 0; playing = !playing; renderReplay(); };
@@ -402,38 +371,42 @@ function wire() {
   $('replay-reset').onclick = () => { minute = 0; playing = false; renderReplay(); };
   wireAtlas();
   $('order-search').oninput = $('order-filter').onchange = renderOrders;
-  $('export-plan').onclick = () => download(activePlan(), `${current().id}.${mode}.plan.json`);
-  $('evidence-rows').onclick = e => { const b = e.target.closest('[data-response]'); if (b) { const s = data.scenarios[Number(b.dataset.response)]; download(s.official.response, `${s.id}.server-score.json`); } };
+  $('review-orders').onclick = () => { $('order-filter').value = current().raw.orders.some(o => sim.outcomes.get(o.id)?.status !== 'on_time') ? 'attention' : 'all'; $('order-search').value = ''; renderOrders(); $('orders').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  $('export-plan').onclick = () => download(activePlan(), `${current().id}.${mode === 'live' ? 'proposed' : 'saved'}.plan.json`);
+  $('evidence-rows').onclick = e => { const b = e.target.closest('[data-response]'); if (b) { const item = data.scenarios[Number(b.dataset.response)]; download(item.official.response, `${item.id}.server-score.json`); } };
+  const showPlanner = visible => { $('planner-panel').hidden = !visible; $('improve-plan').setAttribute('aria-expanded', String(visible)); if (visible) $('effort').focus({ preventScroll: true }); };
+  $('improve-plan').onclick = () => showPlanner($('planner-panel').hidden);
+  $('close-planner').onclick = () => showPlanner(false);
   $('lab-form').onsubmit = runExperiment;
-  $('cancel').onclick = () => { setBusy(false); $('lab-status').textContent = 'EXPERIMENT STOPPED'; $('lab-note').textContent = 'Search stopped. The verified submission remains available in the studio.'; };
-  $('inspect-live').onclick = () => { setScenario(data.scenarios.indexOf(job.item), 'live'); $('studio').scrollIntoView({ behavior: 'smooth' }); };
+  $('cancel').onclick = () => { setBusy(false); $('lab-status').textContent = 'Planning stopped'; $('lab-note').textContent = 'Your current plan is unchanged. You can continue reviewing or try again.'; };
+  $('inspect-live').onclick = reviewRoutes;
+  $('import-open').onclick = () => { $('import-scenario').value = current().id; $('import-feedback').hidden = true; $('import-review').hidden = true; $('import-dialog').showModal(); };
+  $('import-close').onclick = () => $('import-dialog').close();
+  $('import-review').onclick = () => { $('import-dialog').close(); reviewRoutes(); };
   $('import-plan').onchange = async e => {
     const file = e.target.files[0]; if (!file) return;
+    $('import-feedback').hidden = false; $('import-feedback').textContent = `Checking ${file.name}…`; $('import-feedback').dataset.kind = 'pending'; $('import-review').hidden = true;
+    const targetId = $('import-scenario').value;
     try {
-      if (file.size > 2_000_000) throw new Error('Choose a plan smaller than 2 MB.');
-      const value = JSON.parse(await file.text()), item = current(), plan = extractPlan(value);
-      if (value.scenario && value.scenario !== item.id) throw new Error('This artifact belongs to another scenario. Select that scenario first.');
-      if (value.fingerprint && value.fingerprint !== item.fingerprint) throw new Error('This plan uses a different scenario snapshot.');
-      const checked = simulatePlan(scn, plan);
-      if (!checked.validation.is_valid) throw new Error(checked.validation.violations[0]?.message ?? 'The plan contains rule violations.');
-      results.set(item.id, { plan, score: checked.score, metrics: checked.metrics });
-      setScenario(selected, 'live');
-      notify(`Imported plan: ${num(checked.score, 2)} points, ${checked.metrics.orders_fulfilled} fulfilled. Local result.`);
-      $('studio').scrollIntoView({ behavior: 'smooth' });
-    } catch (error) { notify('Import failed: ' + error.message); }
+      if (file.size > 2_000_000) throw new Error('Choose a JSON plan smaller than 2 MB.');
+      let value; try { value = JSON.parse(await file.text()); } catch { throw new Error('This is not valid JSON. Choose an exported .plan.json or .result.json file.'); }
+      const { item, plan, simulation } = validateImportedPlan(value, data.scenarios, targetId);
+      const saved = saveProposal(item, { plan, origin: 'Imported plan' });
+      setScenario(data.scenarios.indexOf(item), 'live');
+      const message = `${file.name} imported for ${item.name}: ${simulation.metrics.orders_fulfilled} of ${item.raw.orders.length} orders scheduled. ${saved ? 'Saved in this browser.' : 'Export this plan to keep it; browser storage is unavailable.'}`;
+      $('import-feedback').textContent = message; $('import-feedback').dataset.kind = 'success'; $('import-review').hidden = false;
+      $('import-scenario').value = item.id; feedback(message);
+    } catch (error) { $('import-feedback').textContent = `Import failed: ${error.message}`; $('import-feedback').dataset.kind = 'error'; }
     finally { e.target.value = ''; }
   };
-  $('present').onclick = () => { tourIndex = 0; showTour(); };
-  $('tour-close').onclick = closeTour; $('tour-prev').onclick = () => { tourIndex--; showTour(); };
-  $('tour-next').onclick = () => { if (++tourIndex >= tour.length) closeTour(); else showTour(); };
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('tour').open) closeTour(); });
-  const observer = new IntersectionObserver(entries => { for (const entry of entries) if (entry.isIntersecting) document.querySelectorAll('.nav-link').forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#' + entry.target.id)); }, { rootMargin: '-10% 0px -65% 0px' });
-  for (const id of ['studio', 'lab', 'evidence']) observer.observe($(id));
 }
+
 try {
   const loaded = await Promise.all([fetch('./data.json'), fetch('./assets/europe.json')]);
   if (loaded.some(r => !r.ok)) throw new Error('Could not load the bundled scenarios.');
   [data, geo] = await Promise.all(loaded.map(r => r.json()));
-  $('lab-scenario').innerHTML = data.scenarios.map(s => `<option value="${s.id}">${s.name} · ${s.raw.orders.length} orders</option>`).join('');
+  for (const id of ['order-set', 'import-scenario']) $(id).innerHTML = data.scenarios.map(s => `<option value="${s.id}">${s.name} · ${s.raw.orders.length} orders</option>`).join('');
+  try { for (const [id, result] of restoreProposals(localStorage, data.scenarios)) results.set(id, result); } catch {}
+  if (results.has(current().id)) mode = 'live';
   wire(); render(); renderEvidence(); $('loading').hidden = true; requestAnimationFrame(animate);
 } catch (error) { $('loading').querySelector('h2').textContent = 'The studio could not load.'; $('loading').querySelector('p').textContent = error.message + ' Start the local server with npm run portal, or reload the hosted portal.'; console.error(error); }
