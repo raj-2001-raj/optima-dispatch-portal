@@ -5,8 +5,8 @@
  * organizers' formula, evaluated on the totals in O(1); every move in the search is judged by
  * the change it causes in that number.
  */
-import { DEFAULT_RULES } from '../core/rules.mjs';
-import { Route } from './route.mjs';
+import { DEFAULT_RULES } from '../core/rules.mjs?v=0b59465374724ba7';
+import { Route } from './route.mjs?v=0b59465374724ba7';
 
 export class Objective {
   /**

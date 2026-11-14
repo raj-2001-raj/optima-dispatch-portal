@@ -1,4 +1,4 @@
-import { Insertion } from './insertion.mjs';
+import { Insertion } from './insertion.mjs?v=0b59465374724ba7';
 
 /** Exhaustive insertion followed by single-order ejection/reinsertion. This attacks the
  * unassigned pool directly instead of waiting for random destruction to free a slot. */

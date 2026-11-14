@@ -15,8 +15,8 @@
  * a stripped-down version of the same state machine, and a differential test keeps the two
  * in lock-step.
  */
-import { DEFAULT_RULES, lateFactor } from './rules.mjs';
-import { TRUCK_TYPES } from './scenario.mjs';
+import { DEFAULT_RULES, lateFactor } from './rules.mjs?v=0b59465374724ba7';
+import { TRUCK_TYPES } from './scenario.mjs?v=0b59465374724ba7';
 
 const round = (x, digits) => {
   const f = 10 ** digits;

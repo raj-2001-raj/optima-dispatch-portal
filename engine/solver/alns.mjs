@@ -11,16 +11,16 @@
  *
  * The plan is judged by the organizers' own score formula at every step (see solution.mjs).
  */
-import { rng32 } from '../core/rng.mjs';
-import { Evaluator } from './route.mjs';
-import { Objective, Solution } from './solution.mjs';
-import { Inserter } from './insertion.mjs';
-import { Repair } from './repair.mjs';
-import { Destroy } from './destroy.mjs';
-import { LocalSearch } from './localsearch.mjs';
-import { lateFactor } from '../core/rules.mjs';
-import { Feasibility } from './feasibility.mjs';
-import { recover } from './recovery.mjs';
+import { rng32 } from '../core/rng.mjs?v=0b59465374724ba7';
+import { Evaluator } from './route.mjs?v=0b59465374724ba7';
+import { Objective, Solution } from './solution.mjs?v=0b59465374724ba7';
+import { Inserter } from './insertion.mjs?v=0b59465374724ba7';
+import { Repair } from './repair.mjs?v=0b59465374724ba7';
+import { Destroy } from './destroy.mjs?v=0b59465374724ba7';
+import { LocalSearch } from './localsearch.mjs?v=0b59465374724ba7';
+import { lateFactor } from '../core/rules.mjs?v=0b59465374724ba7';
+import { Feasibility } from './feasibility.mjs?v=0b59465374724ba7';
+import { recover } from './recovery.mjs?v=0b59465374724ba7';
 
 const REPAIR_OPS = [
   { name: 'greedy', k: 1, noise: 0 },

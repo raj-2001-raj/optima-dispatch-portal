@@ -1,8 +1,8 @@
-import { Search } from './alns.mjs';
-import { simulatePlan } from '../core/simulator.mjs';
-import { scenarioFingerprint } from '../core/scenario.mjs';
-import { TEAM } from '../core/team.mjs';
-import { Feasibility } from './feasibility.mjs';
+import { Search } from './alns.mjs?v=0b59465374724ba7';
+import { simulatePlan } from '../core/simulator.mjs?v=0b59465374724ba7';
+import { scenarioFingerprint } from '../core/scenario.mjs?v=0b59465374724ba7';
+import { TEAM } from '../core/team.mjs?v=0b59465374724ba7';
+import { Feasibility } from './feasibility.mjs?v=0b59465374724ba7';
 
 /** Multi-start search; all planning and validation is local. Time is per seed, after construction. */
 export function optimize(scn, { seconds = 10, seeds = [1, 2, 3], iterations,
