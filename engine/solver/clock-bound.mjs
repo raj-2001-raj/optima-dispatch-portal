@@ -1,5 +1,5 @@
-import { advanceDriving, newClock, standStill } from '../core/simulator.mjs?v=4ed9f685a193fe36';
-import { DEFAULT_RULES as R } from '../core/rules.mjs?v=4ed9f685a193fe36';
+import { advanceDriving, newClock, standStill } from '../core/simulator.mjs?v=7ed54c177f2feb1a';
+import { DEFAULT_RULES as R } from '../core/rules.mjs?v=7ed54c177f2feb1a';
 
 class Heap {
   items = [];

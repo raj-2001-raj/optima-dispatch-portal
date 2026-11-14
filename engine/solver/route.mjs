@@ -10,7 +10,7 @@
  *
  * Stop encoding: (orderIndex << 1) | isDelivery.
  */
-import { DEFAULT_RULES } from '../core/rules.mjs?v=4ed9f685a193fe36';
+import { DEFAULT_RULES } from '../core/rules.mjs?v=7ed54c177f2feb1a';
 
 export const INF = 1 << 29;
 

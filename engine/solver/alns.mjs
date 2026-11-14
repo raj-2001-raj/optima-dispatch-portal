@@ -11,16 +11,16 @@
  *
  * The plan is judged by the organizers' own score formula at every step (see solution.mjs).
  */
-import { rng32 } from '../core/rng.mjs?v=4ed9f685a193fe36';
-import { Evaluator } from './route.mjs?v=4ed9f685a193fe36';
-import { Objective, Solution } from './solution.mjs?v=4ed9f685a193fe36';
-import { Inserter } from './insertion.mjs?v=4ed9f685a193fe36';
-import { Repair } from './repair.mjs?v=4ed9f685a193fe36';
-import { Destroy } from './destroy.mjs?v=4ed9f685a193fe36';
-import { LocalSearch } from './localsearch.mjs?v=4ed9f685a193fe36';
-import { lateFactor } from '../core/rules.mjs?v=4ed9f685a193fe36';
-import { Feasibility } from './feasibility.mjs?v=4ed9f685a193fe36';
-import { recover } from './recovery.mjs?v=4ed9f685a193fe36';
+import { rng32 } from '../core/rng.mjs?v=7ed54c177f2feb1a';
+import { Evaluator } from './route.mjs?v=7ed54c177f2feb1a';
+import { Objective, Solution } from './solution.mjs?v=7ed54c177f2feb1a';
+import { Inserter } from './insertion.mjs?v=7ed54c177f2feb1a';
+import { Repair } from './repair.mjs?v=7ed54c177f2feb1a';
+import { Destroy } from './destroy.mjs?v=7ed54c177f2feb1a';
+import { LocalSearch } from './localsearch.mjs?v=7ed54c177f2feb1a';
+import { lateFactor } from '../core/rules.mjs?v=7ed54c177f2feb1a';
+import { Feasibility } from './feasibility.mjs?v=7ed54c177f2feb1a';
+import { recover } from './recovery.mjs?v=7ed54c177f2feb1a';
 
 const REPAIR_OPS = [
   { name: 'greedy', k: 1, noise: 0 },

@@ -1,5 +1,5 @@
-import { buildScenario } from './engine/core/scenario.mjs?v=4ed9f685a193fe36';
-import { optimize } from './engine/solver/runner.mjs?v=4ed9f685a193fe36';
+import { buildScenario } from './engine/core/scenario.mjs?v=7ed54c177f2feb1a';
+import { optimize } from './engine/solver/runner.mjs?v=7ed54c177f2feb1a';
 self.onmessage = ({ data }) => {
   try {
     const result = optimize(buildScenario(data.raw), { ...data.options,

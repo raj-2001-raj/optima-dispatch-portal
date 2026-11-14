@@ -3,7 +3,7 @@
  * index-based Scenario. Everything downstream (simulator, solver, dashboard) works on
  * integer indices and typed arrays, which keeps the hot loops allocation-free.
  */
-import { driveMinutes } from './rules.mjs?v=4ed9f685a193fe36';
+import { driveMinutes } from './rules.mjs?v=7ed54c177f2feb1a';
 
 export const TRUCK_TYPES = ['standard', 'refrigerated', 'hazmat'];
 export const NO_WINDOW = -1;
