@@ -1,6 +1,6 @@
 /** Presentation timeline built from the scoring engine's own driver clock. */
-import { newClock, advanceDriving, standStill } from './simulator.mjs?v=293d5e31c4ab94c6';
-import { DEFAULT_RULES, driveMinutes } from './rules.mjs?v=293d5e31c4ab94c6';
+import { newClock, advanceDriving, standStill } from './simulator.mjs?v=4ed9f685a193fe36';
+import { DEFAULT_RULES, driveMinutes } from './rules.mjs?v=4ed9f685a193fe36';
 
 export function routeModel(raw, simulation, rules = DEFAULT_RULES) {
   const weights = new Map(raw.orders.map(o => [o.id, o.weight_kg]));

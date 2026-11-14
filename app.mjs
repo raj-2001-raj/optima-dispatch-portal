@@ -1,7 +1,7 @@
-import { buildScenario } from './engine/core/scenario.mjs?v=293d5e31c4ab94c6';
-import { simulatePlan } from './engine/core/simulator.mjs?v=293d5e31c4ab94c6';
-import { validateImportedPlan, restoreProposals, persistProposals } from './plans.mjs?v=293d5e31c4ab94c6';
-import { routeModel, truckAt, deliveredAt, clockLabel } from './model.mjs?v=293d5e31c4ab94c6';
+import { buildScenario } from './engine/core/scenario.mjs?v=4ed9f685a193fe36';
+import { simulatePlan } from './engine/core/simulator.mjs?v=4ed9f685a193fe36';
+import { validateImportedPlan, restoreProposals, persistProposals } from './plans.mjs?v=4ed9f685a193fe36';
+import { routeModel, truckAt, deliveredAt, clockLabel } from './model.mjs?v=4ed9f685a193fe36';
 
 const $ = id => document.getElementById(id);
 const esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -301,7 +301,7 @@ function runExperiment(event) {
   const options = { seconds, seeds: Array.from({ length: count }, (_, i) => start + i), strategy: $('strategy').value,
     fulfillmentFirst: $('fulfillment-first').checked, warmPlan: $('start-plan').value === 'fresh' ? undefined : $('start-plan').value === 'verified' ? item.plan : originalPlan };
   $('lab-note').textContent = `Seeds ${options.seeds.join(', ')} · ${seconds} seconds per seed · ${options.strategy}. Construction and validation add time.`;
-  try { worker = new Worker(new URL('./worker.mjs?v=293d5e31c4ab94c6', import.meta.url), { type: 'module' }); }
+  try { worker = new Worker(new URL('./worker.mjs?v=4ed9f685a193fe36', import.meta.url), { type: 'module' }); }
   catch { $('lab-status').textContent = 'Planning could not start'; $('lab-note').textContent = 'This browser could not start the planning worker. Reload the page and try again.'; return; }
   setBusy(true);
   elapsedTimer = setInterval(() => $('lab-elapsed').textContent = `${((performance.now() - job.start) / 1000).toFixed(1)} s`, 100);
@@ -430,7 +430,7 @@ function wire() {
 }
 
 try {
-  const loaded = await Promise.all([fetch('./data.json?v=293d5e31c4ab94c6'), fetch('./assets/europe.json?v=293d5e31c4ab94c6')]);
+  const loaded = await Promise.all([fetch('./data.json?v=4ed9f685a193fe36'), fetch('./assets/europe.json?v=4ed9f685a193fe36')]);
   if (loaded.some(r => !r.ok)) throw new Error('Could not load the bundled scenarios.');
   [data, geo] = await Promise.all(loaded.map(r => r.json()));
   for (const id of ['order-set', 'import-scenario', 'lab-scenario']) $(id).innerHTML = data.scenarios.map(s => `<option value="${s.id}">${s.name} · ${s.raw.orders.length} orders</option>`).join('');
